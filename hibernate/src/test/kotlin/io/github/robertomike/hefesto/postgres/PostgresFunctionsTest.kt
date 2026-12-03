@@ -20,13 +20,18 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.testcontainers.containers.PostgreSQLContainer
+import org.hibernate.resource.jdbc.spi.StatementInspector
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 @Entity
 @Table(name = "pg_notes")
@@ -46,6 +51,9 @@ class PostgresFunctionsTest {
     private val postgres = PostgreSQLContainer("postgres:16-alpine")
     private lateinit var sessions: SessionFactory
 
+    /** Every SQL statement Hibernate sends, to check that values are bound and never written into the SQL. */
+    private val statements = ConcurrentLinkedQueue<String>()
+
     @BeforeAll
     fun start() {
         postgres.start()
@@ -56,6 +64,7 @@ class PostgresFunctionsTest {
                 .setProperty("hibernate.connection.username", postgres.username)
                 .setProperty("hibernate.connection.password", postgres.password)
                 .setProperty("hibernate.hbm2ddl.auto", "create")
+                .setStatementInspector(StatementInspector { sql -> sql.also(statements::add) })
                 .buildSessionFactory()
         sessions.inTransaction { s ->
             s.persist(PgNote(1, "+39 (02) 123-45", """{"notes":"window seat","name":"Ada"}"""))
@@ -183,5 +192,101 @@ class PostgresFunctionsTest {
         }
         val after = sessions.fromTransaction { PostgresLocks.tryXactLock(it, "hefesto-lock") }
         assertTrue(after, "released at commit")
+    }
+
+    @Test
+    fun `regexp_replace accepts the start and N arguments of PostgreSQL 16`() {
+        sessions.inSession { s ->
+            val second =
+                s
+                    .createSelectionQuery("select regexp_replace(n.phone, '[0-9]', 'X', 1, 2) from PgNote n where n.id = 2", String::class.java)
+                    .singleResult
+            assertEquals("0X39 02 999", second)
+        }
+    }
+
+    @Test
+    fun `the Criteria builders bind every value, none is written into the SQL`() {
+        statements.clear()
+        assertHostileValuesBound(sessions, statements)
+    }
+
+    @Test
+    fun `with the inline value handling mode the values are escaped literals and inject nothing`() {
+        val inlineStatements = ConcurrentLinkedQueue<String>()
+        val inline =
+            Configuration()
+                .addAnnotatedClass(PgNote::class.java)
+                .setProperty("hibernate.connection.url", postgres.jdbcUrl)
+                .setProperty("hibernate.connection.username", postgres.username)
+                .setProperty("hibernate.connection.password", postgres.password)
+                .setProperty("hibernate.criteria.value_handling_mode", "inline")
+                .setStatementInspector(StatementInspector { sql -> sql.also(inlineStatements::add) })
+                .buildSessionFactory()
+        // Inline mode writes every Criteria value into the SQL, ours included: escaped, so the query still matches nothing.
+        inline.use { assertHostileValuesBound(it, inlineStatements, expectBound = false) }
+    }
+
+    private fun assertHostileValuesBound(
+        factory: SessionFactory,
+        sent: ConcurrentLinkedQueue<String>,
+        expectBound: Boolean = true,
+    ) {
+        val hostile = "x' or '1'='1"
+        factory.inSession { s ->
+            val cb = s.criteriaBuilder
+            val query = cb.createQuery(Long::class.javaObjectType)
+            val note = query.from(PgNote::class.java)
+            val payload = note.get<String>("payload")
+            query.select(note.get("id")).where(
+                cb.or(
+                    cb.equal(PostgresCriteria.jsonbText(cb, payload, hostile), "a"),
+                    PostgresCriteria.jsonbHasKey(cb, payload, hostile),
+                    cb.equal(PostgresCriteria.jsonbTypeof(cb, PostgresCriteria.jsonbWithout(cb, payload, hostile)), "b"),
+                    cb.equal(PostgresCriteria.regexpReplace(cb, note.get("phone"), hostile, hostile, "g"), "c"),
+                ),
+            )
+            assertEquals(emptyList<Long>(), s.createQuery(query).resultList)
+            PostgresLocks.tryXactLock(s, hostile)
+        }
+        val statements = sent.toList()
+        assertTrue(statements.any { "->>" in it }, "the query ran: $statements")
+        if (expectBound) assertTrue(statements.none { "or '" in it }, "a value was written into the SQL: $statements")
+    }
+
+    @Test
+    fun `xactLock waits until the holder commits`() {
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder =
+            CompletableFuture.runAsync {
+                sessions.inTransaction { s ->
+                    PostgresLocks.xactLock(s, "hefesto-wait")
+                    held.countDown()
+                    release.await(30, TimeUnit.SECONDS)
+                }
+            }
+        assertTrue(held.await(30, TimeUnit.SECONDS))
+        val waiter = CompletableFuture.runAsync { sessions.inTransaction { PostgresLocks.xactLock(it, "hefesto-wait") } }
+        assertThrows(TimeoutException::class.java, { waiter.get(1, TimeUnit.SECONDS) }, "it waits while the lock is held")
+        release.countDown()
+        holder.get(30, TimeUnit.SECONDS)
+        waiter.get(30, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun `the lock is the one a native pg_advisory_xact_lock(hashtext(key)) takes`() {
+        sessions.inTransaction { holder ->
+            PostgresLocks.xactLock(holder, "hefesto-native")
+            val native =
+                CompletableFuture.supplyAsync {
+                    sessions.fromTransaction {
+                        it.createNativeQuery("select pg_try_advisory_xact_lock(hashtext(:key))", Boolean::class.javaObjectType)
+                            .setParameter("key", "hefesto-native")
+                            .singleResult
+                    }
+                }
+            assertFalse(native.get(30, TimeUnit.SECONDS), "the native form sees the lock")
+        }
     }
 }

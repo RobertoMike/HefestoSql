@@ -8,11 +8,13 @@ import io.github.robertomike.hefesto.postgres.PostgresFunctionContributor.Compan
 import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.Expression
 import jakarta.persistence.criteria.Predicate
+import org.hibernate.query.criteria.HibernateCriteriaBuilder
 
 /**
  * Typed Criteria API expressions for the PostgreSQL functions [PostgresFunctionContributor] registers, for
- * `whereCustom` and hand-built criteria queries. Every value is a bound parameter or a literal of the Criteria API, never
- * SQL text.
+ * `whereCustom` and hand-built criteria queries. PostgreSQL only. Every value is a bound JDBC parameter, never SQL
+ * text (with `hibernate.criteria.value_handling_mode=inline` Hibernate writes it as an escaped literal instead, as it
+ * does for every Criteria value).
  *
  * ```kotlin
  * Hefesto.make(Reservation::class.java)
@@ -26,7 +28,7 @@ object PostgresCriteria {
         cb: CriteriaBuilder,
         json: Expression<*>,
         key: String,
-    ): Expression<String> = cb.function(JSONB_TEXT, String::class.java, json, cb.literal(key))
+    ): Expression<String> = cb.function(JSONB_TEXT, String::class.java, json, bound(cb, key))
 
     /** `json - key`: the jsonb value without [key]. */
     @JvmStatic
@@ -36,8 +38,8 @@ object PostgresCriteria {
         key: String,
     ): Expression<T> {
         @Suppress("UNCHECKED_CAST")
-        val type = json.javaType as Class<T>
-        return cb.function(JSONB_WITHOUT, type, json, cb.literal(key))
+        val type = (json.javaType ?: Any::class.java) as Class<T>
+        return cb.function(JSONB_WITHOUT, type, json, bound(cb, key))
     }
 
     /** `json ? key`: whether the jsonb object has [key]. */
@@ -46,7 +48,7 @@ object PostgresCriteria {
         cb: CriteriaBuilder,
         json: Expression<*>,
         key: String,
-    ): Predicate = cb.isTrue(cb.function(JSONB_HAS_KEY, Boolean::class.javaObjectType, json, cb.literal(key)))
+    ): Predicate = cb.isTrue(cb.function(JSONB_HAS_KEY, Boolean::class.javaObjectType, json, bound(cb, key)))
 
     /** `jsonb_typeof(json)`: `object`, `array`, `string`, `number`, `boolean` or `null`. */
     @JvmStatic
@@ -65,7 +67,13 @@ object PostgresCriteria {
         replacement: String,
         flags: String? = null,
     ): Expression<String> {
-        val arguments = listOfNotNull(text, cb.literal(pattern), cb.literal(replacement), flags?.let(cb::literal))
+        val arguments = listOfNotNull(text, bound(cb, pattern), bound(cb, replacement), flags?.let { bound(cb, it) })
         return cb.function(REGEXP_REPLACE, String::class.java, *arguments.toTypedArray())
     }
+
+    /** [value] as a bound parameter: `cb.literal` would write it into the SQL as a string literal. */
+    private fun bound(
+        cb: CriteriaBuilder,
+        value: String,
+    ): Expression<String> = (cb as? HibernateCriteriaBuilder)?.value(value) ?: cb.literal(value)
 }

@@ -19,28 +19,28 @@
 
 ## 📦 Installation
 
-### Hibernate 6.x (Latest - Recommended)
+### Hibernate 7.x (Latest - Recommended)
 
 **Maven:**
 ```xml
 <dependency>
     <groupId>io.github.robertomike</groupId>
     <artifactId>hefesto-hibernate</artifactId>
-    <version>2.1.1</version>
+    <version>4.1.0</version>
 </dependency>
 ```
 
 **Gradle (Kotlin DSL):**
 ```kotlin
 dependencies {
-    implementation("io.github.robertomike:hefesto-hibernate:2.1.1")
+    implementation("io.github.robertomike:hefesto-hibernate:4.1.0")
 }
 ```
 
 **Gradle (Groovy):**
 ```gradle
 dependencies {
-    implementation 'io.github.robertomike:hefesto-hibernate:2.1.1'
+    implementation 'io.github.robertomike:hefesto-hibernate:4.1.0'
 }
 ```
 
@@ -380,6 +380,29 @@ Hefesto.make(User.class)
     })
     .get();
 ```
+
+### PostgreSQL Functions (PostgreSQL only, 4.1.0+)
+
+`io.github.robertomike.hefesto.postgres` adds jsonb functions, `regexp_replace` and transaction-level advisory locks.
+They are registered only on the PostgreSQL dialect (MySQL users see no change), and every value is a bound parameter.
+
+```java
+// HQL / JPQL: jsonb_text, jsonb_without, jsonb_has_key, jsonb_typeof, regexp_replace, try_advisory_xact_lock
+session.createSelectionQuery("select n from Note n where jsonb_has_key(n.payload, :key)", Note.class)
+    .setParameter("key", "notes")
+    .getResultList();
+
+// Criteria API / whereCustom
+Hefesto.make(Note.class)
+    .whereCustom((cb, cr, root, joins, parent) ->
+        cb.equal(PostgresCriteria.jsonbText(cb, root.get("payload"), "name"), "Ada"))
+    .get();
+
+// Advisory lock held until the transaction ends (pg_advisory_xact_lock(hashtext(key)))
+PostgresLocks.xactLock(entityManager, "subscription:" + brandId);
+```
+
+Full reference: [FEATURES.md, section 8](FEATURES.md#8-postgresql-functions-postgresql-only).
 
 ## 📖 Query Methods Reference
 

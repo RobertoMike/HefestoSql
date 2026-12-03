@@ -17,7 +17,7 @@ import org.hibernate.type.StandardBasicTypes
  * | `jsonb_without(json, key)`      | `json - key`                       | the type of `json`      |
  * | `jsonb_has_key(json, key)`      | `jsonb_exists(json, key)` (`?`)    | boolean                 |
  * | `jsonb_typeof(json)`            | `jsonb_typeof(json)`               | text                    |
- * | `regexp_replace(s, p, r[, f])`  | `regexp_replace(s, p, r[, f])`     | text                    |
+ * | `regexp_replace(s, p, r[, ...])` | `regexp_replace(s, p, r[, start[, n]][, flags])` | text      |
  * | `try_advisory_xact_lock(key)`   | `pg_try_advisory_xact_lock(hashtext(key))` | boolean         |
  *
  * `jsonb_has_key` uses the function form of `?`, which a GIN index on the column does not serve. Prefer
@@ -54,7 +54,8 @@ class PostgresFunctionContributor : FunctionContributor {
             registry.namedDescriptorBuilder(JSONB_TYPEOF).setExactArgumentCount(1).setInvariantType(text).register()
         }
         if (absent(REGEXP_REPLACE)) {
-            registry.namedDescriptorBuilder(REGEXP_REPLACE).setArgumentCountBetween(3, 4).setInvariantType(text).register()
+            // 3 to 6 arguments: (s, pattern, replacement[, flags]) and, since PostgreSQL 16, [, start[, n[, flags]]].
+            registry.namedDescriptorBuilder(REGEXP_REPLACE).setArgumentCountBetween(3, 6).setInvariantType(text).register()
         }
         if (absent(TRY_ADVISORY_XACT_LOCK)) {
             registry

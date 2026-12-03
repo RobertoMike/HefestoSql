@@ -49,18 +49,18 @@ query builder (`hql.Hefesto.make(...)`) - no need to pick or add a second depend
 <dependency>
     <groupId>io.github.robertomike</groupId>
     <artifactId>hefesto-hibernate</artifactId>
-    <version>4.0.0</version>
+    <version>4.1.0</version>
 </dependency>
 ```
 
 **Gradle (Kotlin DSL):**
 ```kotlin
-implementation("io.github.robertomike:hefesto-hibernate:4.0.0")
+implementation("io.github.robertomike:hefesto-hibernate:4.1.0")
 ```
 
 **Gradle (Groovy):**
 ```gradle
-implementation 'io.github.robertomike:hefesto-hibernate:4.0.0'
+implementation 'io.github.robertomike:hefesto-hibernate:4.1.0'
 ```
 
 > Note: as of 4.0.0, `hibernate-core` is pulled in under the `org.hibernate.orm`
@@ -192,6 +192,18 @@ Hefesto.make(User.class)
     .get();
 ```
 
+### 🐘 PostgreSQL Functions (4.1.0+, PostgreSQL only)
+jsonb, `regexp_replace` and advisory locks for HQL and the Criteria API, with every value bound:
+```java
+Hefesto.make(Reservation.class)
+    .whereCustom((cb, cr, root, joins, parent) ->
+        PostgresCriteria.jsonbHasKey(cb, root.get("userData"), "phone"))
+    .get();
+
+PostgresLocks.xactLock(entityManager, "subscription:" + brandId); // held until the transaction ends
+```
+See [FEATURES.md](FEATURES.md#8-postgresql-functions-postgresql-only).
+
 ---
 
 ## 📚 More Examples
@@ -232,6 +244,7 @@ Hefesto.make(User.class)
 
 ### Getting Started
 - **[Getting Started Guide](docs/GETTING_STARTED.md)** - Installation, setup, and first queries
+- **[4.1.0 Release Notes](RELEASE_4.1.0.md)** - PostgreSQL functions and advisory locks, `whereAny` null-check fix
 - **[4.0.0 Release Notes](RELEASE_4.0.0.md)** - Upgrading to Hibernate 7 / the consolidated module
 - **[Publishing Migration Notes](docs/MIGRATION.md)** - Historical: the 2024 Maven Central Portal migration
 
