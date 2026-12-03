@@ -13,6 +13,7 @@ This document provides comprehensive details on all major features implemented i
 5. [Deep Join Navigation](#5-deep-join-navigation)
 6. [Inline Join Conditions](#6-inline-join-conditions)
 7. [Field-to-Field Comparisons](#7-field-to-field-comparisons)
+8. [PostgreSQL Functions (PostgreSQL only)](#8-postgresql-functions-postgresql-only)
 
 ---
 
@@ -219,8 +220,12 @@ List<User> users = Hefesto.make(User.class)
 Inside the lambda, use the `group` parameter to add conditions:
 - `group.where(field, value)`
 - `group.where(field, value, operator)`
+- `group.whereIsNull(field)` / `group.whereIsNotNull(field)`
 - `group.whereAny(...)` - nested OR
 - `group.whereAll(...)` - nested AND
+
+> Before hefesto-base 2.1.0 (hefesto-hibernate 4.1.0), `whereIsNull` / `whereIsNotNull` inside `whereAny` and the
+> top-level `orWhereIsNull` / `orWhereIsNotNull` were joined with AND instead of OR. They are joined with OR now.
 
 ---
 
@@ -1131,6 +1136,92 @@ If you were using `whereCustom()` for field comparisons:
 
 ---
 
+## 8. PostgreSQL Functions (PostgreSQL only)
+
+**Since:** hefesto-hibernate 4.1.0
+**Package:** `io.github.robertomike.hefesto.postgres`
+**Databases:** PostgreSQL only. On MySQL (or any other dialect) nothing is registered and nothing changes.
+
+### Overview
+
+jsonb operators, `regexp_replace` and advisory locks, usable from HQL / JPQL `@Query`, the Criteria API and
+`whereCustom`, without native SQL. Every value (a jsonb key, a pattern, a lock key) is a bound JDBC parameter; function
+names are constants of the library, never built from input.
+
+### HQL functions (`PostgresFunctionContributor`)
+
+Registered automatically through `META-INF/services/org.hibernate.boot.model.FunctionContributor`, only when the
+dialect is `PostgreSQLDialect` (or a subclass), and never over a function the dialect or the application already
+registered.
+
+| HQL | PostgreSQL | Result |
+|---|---|---|
+| `jsonb_text(json, key)` | `json ->> key` | text |
+| `jsonb_without(json, key)` | `json - key` | the type of `json` |
+| `jsonb_has_key(json, key)` | `jsonb_exists(json, key)` (the `?` operator) | boolean |
+| `jsonb_typeof(json)` | `jsonb_typeof(json)` | text |
+| `regexp_replace(s, pattern, replacement[, start[, n]][, flags])` | same | text |
+| `try_advisory_xact_lock(key)` | `pg_try_advisory_xact_lock(hashtext(key))` | boolean |
+
+```java
+// HQL / Spring Data @Query
+session.createSelectionQuery(
+        "select r from Reservation r where jsonb_text(r.userData, :key) = :phone", Reservation.class)
+    .setParameter("key", "phone")
+    .setParameter("phone", phone)
+    .getResultList();
+
+// Bulk update: drop a key from a jsonb column
+session.createMutationQuery("update Note n set n.payload = jsonb_without(n.payload, :key)")
+    .setParameter("key", "notes")
+    .executeUpdate();
+```
+
+`jsonb_has_key` uses the function form of `?`, which a GIN index on the column does not serve; use an expression
+index, or `jsonb_text(...) is not null`, on large tables.
+
+### Criteria API (`PostgresCriteria`)
+
+Typed builders for the same functions: `jsonbText`, `jsonbWithout`, `jsonbHasKey`, `jsonbTypeof`, `regexpReplace`.
+
+```java
+Hefesto.make(Reservation.class)
+    .whereCustom((cb, cr, root, joins, parent) ->
+        cb.equal(PostgresCriteria.jsonbText(cb, root.get("userData"), "phone"), phone))
+    .get();
+
+// Digits only: regexp_replace(phone, '[^0-9]', '', 'g')
+PostgresCriteria.regexpReplace(cb, root.get("phone"), "[^0-9]", "", "g");
+```
+
+### Advisory locks (`PostgresLocks`)
+
+Transaction-level advisory locks keyed by a string. The key is hashed with `hashtext(key)` and bound as a parameter;
+the lock is released when the transaction commits or rolls back.
+
+```java
+@Transactional
+public void changeSubscription(long brandId) {
+    PostgresLocks.xactLock(entityManager, "subscription:" + brandId);   // waits for the lock
+    // ... read-then-write work that must not run twice at the same time
+}
+
+boolean mine = PostgresLocks.tryXactLock(entityManager, "import:" + storeId); // false if another transaction holds it
+```
+
+- Call them inside a transaction: outside one, the lock ends with the statement's own transaction.
+- The lock is the same one `pg_advisory_xact_lock(hashtext(:key))` takes, so it interoperates with existing native
+  queries that use that form.
+- `hashtext` gives a 32-bit key: two different strings can (rarely) map to the same lock. That only makes them
+  wait for each other; it never lets two holders of the same key in at once.
+
+### Not included
+
+- Interval arithmetic: HQL already supports `timestamp + n minute` / `- (:seconds) second` on PostgreSQL.
+- PostGIS: use `hibernate-spatial`.
+
+---
+
 ## Future Enhancements
 
 Planned improvements for these features:
@@ -1145,5 +1236,5 @@ Planned improvements for these features:
 
 ---
 
-**Last Updated:** November 2025  
-**Version:** 3.0+
+**Last Updated:** December 2026  
+**Version:** 4.1+

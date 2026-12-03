@@ -69,7 +69,7 @@ class WhereGroupContext internal constructor(
      * @return this context for chaining
      */
     fun whereIsNull(field: String): WhereGroupContext {
-        conditions.add(Where(field, Operator.IS_NULL, groupOperator))
+        conditions.add(Where(field, Operator.IS_NULL, null, groupOperator))
         return this
     }
 
@@ -80,7 +80,7 @@ class WhereGroupContext internal constructor(
      * @return this context for chaining
      */
     fun whereIsNotNull(field: String): WhereGroupContext {
-        conditions.add(Where(field, Operator.IS_NOT_NULL, groupOperator))
+        conditions.add(Where(field, Operator.IS_NOT_NULL, null, groupOperator))
         return this
     }
 
