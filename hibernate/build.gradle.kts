@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "io.github.robertomike"
-version = "4.0.0"
+version = "4.1.0"
 
 repositories {
     mavenCentral()
@@ -48,6 +48,9 @@ dependencies {
     testAnnotationProcessor("org.projectlombok:lombok:1.18.30")
 
     testImplementation("mysql:mysql-connector-java:8.0.28")
+    // PostgreSQL-only functions (io.github.robertomike.hefesto.postgres), tested on a real PostgreSQL in Docker.
+    testImplementation("org.testcontainers:postgresql:1.21.4")
+    testImplementation("org.postgresql:postgresql:42.7.14")
     testImplementation("org.junit.jupiter:junit-jupiter-api:5.8.1")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.8.1")
     testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.0")

@@ -54,7 +54,7 @@ interface ConditionalBuilder<R : ConditionalBuilder<R>> {
      * @return the updated instance of the class
      */
     fun orWhereIsNull(field: String): R {
-        wheres.add(Where(field, Operator.IS_NULL, WhereOperator.OR))
+        wheres.add(Where(field, Operator.IS_NULL, null, WhereOperator.OR))
         return this as R
     }
 
@@ -65,7 +65,7 @@ interface ConditionalBuilder<R : ConditionalBuilder<R>> {
      * @return the modified query object
      */
     fun orWhereIsNotNull(field: String): R {
-        wheres.add(Where(field, Operator.IS_NOT_NULL, WhereOperator.OR))
+        wheres.add(Where(field, Operator.IS_NOT_NULL, null, WhereOperator.OR))
         return this as R
     }
 
